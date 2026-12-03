@@ -421,10 +421,10 @@ api.get(
 
 
 // ===========Orders===========
+const ORDER_VERIFICATION_TOKEN_TTL = "1h";
+
 //Create a new order
-api.post(
-  "/orders",
-  asyncH(async (req, res) => {
+api.post("/orders",asyncH(async (req, res) => {
     const table_number = parseInt(req.body.table_number, 10);
 
     if (!Number.isFinite(table_number)) {
@@ -440,6 +440,26 @@ api.post(
         detail: "Order must contain at least one item",
       });
     }
+
+    const existingOrder = await db.collection("orders").findOne({
+      table_number,
+      status: {
+        $in: [
+          ORDER_STATUS.NEW_ORDER,
+          ORDER_STATUS.PREPARED_ORDER,
+          "ordered",
+          "unpaid",
+        ],
+      },
+    });
+
+    if (existingOrder) {
+      return res.status(409).json({
+        code: "ACTIVE_ORDER_EXISTS",
+        detail: "An active order already exists for this table. Verify it to continue.",
+      });
+    }
+
 
     const order = {
       id: randomUUID(),
@@ -475,12 +495,76 @@ api.get(
   asyncH(async (req, res) => {
     const table_number = parseInt(req.query.table_number, 10);
     if (!Number.isFinite(table_number)) return res.status(400).json({ detail: "Invalid table_number" });
-    const doc = await db
+    const order = await db
       .collection("orders")
-      .findOne({ table_number, status: { $in: [ORDER_STATUS.NEW_ORDER, "ordered"] } }, { projection: { _id: 0 } });
-    res.json(doc); // may be null
+      .findOne({
+        table_number,
+        status: { $in: [ORDER_STATUS.NEW_ORDER, ORDER_STATUS.PREPARED_ORDER, "ordered", "unpaid"] },
+      }, { projection: { _id: 0 } });
+
+    if (!order) return res.json({ hasActiveOrder: false, verified: false });
+
+    const verificationToken = req.get("X-Order-Verification-Token");
+    if (verificationToken) {
+      try {
+        const claims = jwt.verify(verificationToken, JWT_SECRET, {
+          algorithms: [JWT_ALGORITHM],
+        });
+        if (
+          claims.type === "order-verification" &&
+          claims.orderId === order.id &&
+          claims.tableNumber === table_number
+        ) {
+          return res.json({ hasActiveOrder: true, verified: true, order });
+        }
+      } catch {
+        // An expired or invalid saved token requires the customer to verify again.
+      }
+    }
+
+    res.json({ hasActiveOrder: true, verified: false });
   })
 );
+
+//Verify the order by entering the orderID
+api.post("/orders/verify-active",asyncH(async (req, res) => {
+    const table_number = parseInt(req.body.table_number, 10);
+    const prefix = String(req.body.order_prefix || "").trim().toUpperCase();
+
+    if (!Number.isFinite(table_number) || !/^[0-9A-F]{4}$/.test(prefix)) {
+      return res.status(400).json({
+        detail: "Invalid table number or order ID prefix",
+      });
+    }
+
+    const order = await db.collection("orders").findOne({
+      table_number,
+      status: { $in: [ORDER_STATUS.NEW_ORDER, ORDER_STATUS.PREPARED_ORDER, "ordered", "unpaid"] },
+    });
+
+    if (!order) {
+      return res.status(404).json({ detail: "No active order found for this table" });
+    }
+
+    if (!order.id.toUpperCase().startsWith(prefix)) {
+      return res.status(403).json({ detail: "Order ID prefix does not match" });
+    }
+
+    const verificationToken = jwt.sign(
+      {
+        type: "order-verification",
+        orderId: order.id,
+        tableNumber: table_number,
+      },
+      JWT_SECRET,
+      { algorithm: JWT_ALGORITHM, expiresIn: ORDER_VERIFICATION_TOKEN_TTL }
+    );
+
+    delete order._id;
+    const verificationExpiresAt = jwt.decode(verificationToken).exp * 1000;
+    res.json({ order, verificationToken, verificationExpiresAt });
+      
+  }));
 
 // Get all orders, optionally filter by status
 api.get(
@@ -523,9 +607,7 @@ api.delete(
 );
 
 // Add items to an existing order
-api.post(
-  "/orders/:id/items",
-  asyncH(async (req, res) => {
+api.post("/orders/:id/items",asyncH(async (req, res) => {
     const order = await db.collection("orders").findOne(
       { id: req.params.id },
       { projection: { _id: 0 } }
@@ -546,6 +628,29 @@ api.post(
     if (!newItems.length) {
       return res.status(400).json({
         detail: "No valid items to add",
+      });
+    }
+
+    let claims;
+    try {
+      claims = jwt.verify(req.body.verificationToken, JWT_SECRET, {
+        algorithms: [JWT_ALGORITHM],
+      });
+    } catch {
+      return res.status(409).json({
+        code: "ACTIVE_ORDER_EXISTS",
+        detail: "An active order already exists for this table. Verify it to continue.",
+      });
+    }
+
+    if (
+      claims.type !== "order-verification" ||
+      claims.orderId !== order.id ||
+      claims.tableNumber !== order.table_number
+    ) {
+      return res.status(409).json({
+        code: "ACTIVE_ORDER_EXISTS",
+        detail: "An active order already exists for this table. Verify it to continue.",
       });
     }
 
@@ -598,14 +703,6 @@ api.post(
     await db.collection("orders").updateOne({ id: req.params.id }, { $set: update });
     Object.assign(order, update);
     
-    void printOrderReceipt(order, {
-      heading: "PAYMENT RECEIPT",
-    }).catch((error) => {
-      console.error(
-        `[Receipt] Failed to print paid order ${order.id}:`,
-        error
-      );
-    });
     res.json(order);
   })
 );

@@ -28,5 +28,6 @@
   "order in progress": "Pesanan dalam proses",
   "view order": "Lihat pesanan",
   "settle the bill": "Bayar pesanan",
-  "pay at cashier":"Bayar di kasir"
+  "pay at cashier":"Bayar di kasir",
+  "order id":"Order ID"
 }

@@ -28,5 +28,6 @@
   "order in progress": "Order in progress",
   "view order": "View Order",
   "settle the bill": "Settle the bill",
-  "pay at cashier":"Pay at Cashier"
+  "pay at cashier":"Pay at Cashier",
+  "order id":"Order ID"
 }
