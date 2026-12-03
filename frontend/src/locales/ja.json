@@ -28,5 +28,6 @@
   "order in progress": "注文中の一覧",
   "view order": "注文一覧を見る",
   "settle the bill": "お会計",
-  "pay at cashier":"レジで払う"
+  "pay at cashier":"レジで払う",
+  "order id":"注文 ID"
 }

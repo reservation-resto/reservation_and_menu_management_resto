@@ -10,7 +10,7 @@ import {
 } from "../components/ui/select";
 import { Switch } from "../components/ui/switch";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2  } from "lucide-react";
 
 
 
@@ -24,8 +24,10 @@ export default function MenuManagement() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [filter, setFilter] = useState("all");
+  const [loading, setLoading] = useState(true);
 
   const load = async () => {
+    setLoading(true);
     try {
       const [menuRes, catRes] = await Promise.all([api.get("/menu"), api.get("/categories")]);
       setItems(menuRes.data);
@@ -34,6 +36,8 @@ export default function MenuManagement() {
       toast.error(err?.response?.data?.detail || "Failed to load menu. Is the backend running?");
       setItems([]);
       setCategories([]);
+    } finally {
+      setLoading(false);
     }
   };
   useEffect(() => { load(); }, []);
@@ -52,14 +56,59 @@ export default function MenuManagement() {
     setOpen(true);
   };
 
-  const onImageUpload = (event) => {
+  const onImageUpload = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      setForm((current) => ({ ...current, image_url: String(reader.result || "") }));
-    };
-    reader.readAsDataURL(file);
+    // const reader = new FileReader();
+    // reader.onload = () => {
+    //   setForm((current) => ({ ...current, image_url: String(reader.result || "") }));
+    // };
+    // reader.readAsDataURL(file);
+
+    try {
+      const image = await createImageBitmap(file);
+      const maxDimension = 1200;
+      const scale = Math.min(
+        1,
+        maxDimension / Math.max(image.width, image.height)
+      );
+      const canvas = document.createElement("canvas");
+
+      canvas.width = Math.round(image.width * scale);
+      canvas.height = Math.round(image.height * scale);
+
+      const context = canvas.getContext("2d");
+      if (!context) {
+        image.close();
+        throw new Error("Could not prepare the image");
+      }
+
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      image.close();
+
+      const compressedImage = await new Promise((resolve, reject) => {
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              reject(new Error("Could not compress the image"));
+              return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          },
+          "image/jpeg",
+          0.85
+        );
+      });
+
+      setForm((current) => ({ ...current, image_url: compressedImage }));
+    } catch (error) {
+      console.error("Image processing error:", error);
+      toast.error("Could not process this image. Please try another file.");
+    }
   };
 
   const onSave = async (e) => {
@@ -96,6 +145,19 @@ export default function MenuManagement() {
   };
 
   const filtered = filter === "all" ? items : items.filter((i) => i.category === filter);
+
+  if (loading) {
+    return (
+      <div
+        className="min-h-screen flex flex-col items-center justify-center bg-[#F9F8F6]"
+        role="status"
+        aria-live="polite"
+      >
+        <Loader2 className="h-8 w-8 animate-spin text-[#C93A3E]" />
+        <p className="mt-3 text-sm text-[#8A817C]">Loading menu...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 md:p-8 lg:p-12 fade-up" data-testid="menu-management-page">
@@ -157,6 +219,8 @@ export default function MenuManagement() {
                       <img
                         src={item.image_url}
                         alt={item.name}
+                        loading="lazy"
+                        decoding="async"
                         className="w-15 h-15 md:w-20 md:h-20 object-cover rounded-sm"
                       />
                     ) : (

@@ -549,6 +549,7 @@ export default function Reservations() {
           <thead>
             <tr className="border-b border-[#E5E0D8] text-left">
               <th className="px-6 py-4 label-eyebrow">Table</th>
+              <th className="px-6 py-4 label-eyebrow">Order ID</th>
               <th className="px-6 py-4 label-eyebrow">Started</th>
               <th className="px-6 py-4 label-eyebrow">Finished</th>
               <th className="px-6 py-4 label-eyebrow">Items</th>
@@ -564,6 +565,7 @@ export default function Reservations() {
             {filtered.map((o) => (
               <tr key={o.id} className="border-b border-[#E5E0D8] last:border-0" data-testid={`order-row-${o.id}`}>
                 <td className="px-6 py-4 font-serif-jp text-xl">#{o.table_number}</td>
+                <td className="px-6 py-4 text-xs font-mono break-all">{o.id}</td>
                 <td className="px-6 py-4 text-sm">{format(new Date(o.start_time), "MMM d, HH:mm")}</td>
                 <td className="px-6 py-4 text-sm text-[#8A817C]">
                   {o.finish_time ? format(new Date(o.finish_time), "MMM d, HH:mm") : "—"}

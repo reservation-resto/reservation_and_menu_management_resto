@@ -11,6 +11,30 @@ import { useTranslation } from "react-i18next";
 import { decodeTableId } from "../lib/utils";
 
 
+const getOrderVerificationStorageKey = (tableNumber) =>
+  `sumatera_order_verification:${tableNumber}`;
+
+const readSavedOrderVerification = (tableNumber) => {
+  const key = getOrderVerificationStorageKey(tableNumber);
+  const saved = localStorage.getItem(key);
+  if (!saved) return null;
+
+  try {
+    const verification = JSON.parse(saved);
+    if (
+      typeof verification.token === "string" &&
+      Number.isFinite(verification.expiresAt) &&
+      verification.expiresAt > Date.now()
+    ) {
+      return verification;
+    }
+  } catch {
+    // Discard malformed cached verification data and ask the customer to verify again.
+  }
+
+  localStorage.removeItem(key);
+  return null;
+};
 
 export default function CustomerMenu() {
   const [params] = useSearchParams();
@@ -33,20 +57,84 @@ export default function CustomerMenu() {
   const [submitting, setSubmitting] = useState(false);
   const [loadingMenu, setLoadingMenu] = useState(true);
 
+  const [requiresOrderVerification, setRequiresOrderVerification] = useState(false);
+  const [orderPrefix, setOrderPrefix] = useState("");
+  const [orderVerificationToken, setOrderVerificationToken] = useState("");
+
   const [debugError, setDebugError] = useState(null);
 
   const goToTop = () => window.scrollTo({ top: 0, behavior: "smooth" });
 
+  const verifyActiveOrder = async (event) => {
+    event.preventDefault();
+
+    try {
+      const { data } = await api.post("/orders/verify-active", {
+        table_number: tableNumber,
+        order_prefix: orderPrefix,
+      });
+
+      const savedVerification = {
+        token: data.verificationToken,
+        expiresAt: data.verificationExpiresAt,
+      };
+      localStorage.setItem(
+        getOrderVerificationStorageKey(tableNumber),
+        JSON.stringify(savedVerification)
+      );
+
+      if (cartItems.length > 0) {
+        const items = cartItems.map((item) => ({
+          menu_item_id: item.id,
+          quantity: item.quantity,
+          note: item.note.trim(),
+        }));
+
+        const { data: updatedOrder } = await api.post(
+          `/orders/${data.order.id}/items`,
+          { items, verificationToken: data.verificationToken }
+        );
+
+        setActiveOrder(updatedOrder);
+        setCart({});
+        setCartOpen(false);
+        toast.success(`Order submitted · Order ID: ${updatedOrder.id}`);
+      } else {
+        setActiveOrder(data.order);
+      }
+      setOrderVerificationToken(data.verificationToken);
+      setRequiresOrderVerification(false);
+      setOrderPrefix("");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Order verification failed");
+    }
+  };
+
   const loadAll = useCallback(async () => {
     setLoadingMenu(true);
     try {
+      const savedVerification = readSavedOrderVerification(tableNumber);
       const [m, o, c] = await Promise.all([
         api.get("/menu"),
-        api.get(`/orders/active`, { params: { table_number: tableNumber } }),
+        api.get(`/orders/active`, {
+          params: { table_number: tableNumber },
+          headers: savedVerification
+            ? { "X-Order-Verification-Token": savedVerification.token }
+            : undefined,
+        }),
         api.get("/categories"),
       ]);
       setMenu(m.data);
-      setActiveOrder(o.data || null);
+      setActiveOrder(o.data?.verified ? o.data.order : null);
+      setOrderVerificationToken(
+        o.data?.verified ? savedVerification?.token || "" : ""
+      );
+      setRequiresOrderVerification(
+        Boolean(o.data?.hasActiveOrder && !o.data?.verified)
+      );
+      if (!o.data?.hasActiveOrder || !o.data?.verified) {
+        localStorage.removeItem(getOrderVerificationStorageKey(tableNumber));
+      }
       const cats = c.data.map(cat => ({
         value: cat.slug,
         label: cat[`name_${lang}`] || cat.name || cat.label || cat.slug,
@@ -156,7 +244,6 @@ export default function CustomerMenu() {
       return;
     }
     setSubmitting(true);
-    const hadActiveOrder = !!activeOrder;
     try {
       const items = cartItems.map((item) => ({
         menu_item_id: item.id,
@@ -164,13 +251,17 @@ export default function CustomerMenu() {
         note: item.note.trim(),
       }));
       if (activeOrder) {
-        const { data } = await api.post(`/orders/${activeOrder.id}/items`, { items });
+        const { data } = await api.post(`/orders/${activeOrder.id}/items`, { 
+          items,
+          verificationToken: orderVerificationToken, 
+        });
         setActiveOrder(data);
-        toast.success("Items added to your order");
+        setOrderVerificationToken(data.verificationToken);
+        toast.success(`Order submitted · Order ID: ${data.id}`);
       } else {
         const { data } = await api.post(`/orders`, { table_number: tableNumber, items });
         setActiveOrder(data);
-        toast.success("Order placed");
+        toast.success(`Order submitted · Order ID: ${data.id}`);
       }
       setCart({});
       setCartOpen(false);
@@ -178,6 +269,14 @@ export default function CustomerMenu() {
       setPayOpen(false);
       
     } catch (err) {
+      if (
+        err?.response?.status === 409 &&
+        err?.response?.data?.code === "ACTIVE_ORDER_EXISTS"
+      ) {
+        setRequiresOrderVerification(true);
+        return;
+      }
+
       toast.error(err?.response?.data?.detail || "Order failed");
     } finally {
       setSubmitting(false);
@@ -202,6 +301,84 @@ export default function CustomerMenu() {
     setPayOpen(false);
     loadAll();
   };
+
+  if (requiresOrderVerification) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-[#F9F8F6] p-8"
+        data-testid="no-table"
+        style={{
+          backgroundImage:
+          "linear-gradient(rgba(249, 248, 246, 0.70), rgba(249, 248, 246, 0.70)), url('/images/IMG_8979.PNG')",
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+        }}
+        >
+          <div className="max-w-sm text-center"
+            style={{
+              backgroundImage:
+              "linear-gradient(rgba(249, 248, 246, 0.90), rgba(249, 248, 246, 0.90))",
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+            }}
+          >
+            <form onSubmit={verifyActiveOrder} className="flex flex-col items-center justify-center gap-4 p-6">
+              {cartItems.length > 0 && (
+                <div className="w-full max-w-sm rounded-sm border border-[#E5E0D8] bg-white p-4">
+                  <h2 className="mb-3 font-semibold">Items you’re submitting</h2>
+
+                  <ul className="space-y-2">
+                    {cartItems.map((item) => (
+                      <li key={item.id} className="flex justify-between gap-4 text-sm">
+                        <span>
+                          {item.quantity} × {item.name}
+                          {item.note && (
+                            <span className="block text-xs text-[#8A817C]">
+                              Note: {item.note}
+                            </span>
+                          )}
+                        </span>
+                        <span className="whitespace-nowrap">
+                          {formatJPY(item.price * item.quantity)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <div className="mt-3 flex justify-between border-t border-[#E5E0D8] pt-3 font-semibold">
+                    <span>Total</span>
+                    <span>{formatJPY(cartTotal)}</span>
+                  </div>
+                </div>
+              )}
+              <label htmlFor="order-prefix">
+                このテーブルには進行中の注文があります <br></br>
+                進行中の注文IDの最初の4文字を入力してください <br></br>
+                (先に注文を送信したスマホで確認できます)
+              </label>
+              <label htmlFor="order-prefix">
+                This table has an active order <br></br>
+                Enter the first 4 characters of the active Order ID<br></br>
+                (Available on the smartphone used to order before)
+              </label>
+              <img
+                src="/images/orderId.png"
+                alt="Example showing where to find the order ID"
+                className="w-full max-w-xs rounded-sm border border-[#E5E0D8]"
+              />
+              <input
+                id="order-prefix"
+                value={orderPrefix}
+                onChange={(event) => setOrderPrefix(event.target.value.toUpperCase())}
+                maxLength={4}
+                required
+                className="border rounded-sm p-2"
+              />
+              <Button type="submit">Verify order</Button>
+            </form>
+          </div>
+        </div>
+  );
+}
 
   if (tableValid == false) {
     return (
@@ -316,8 +493,9 @@ if (loadingMenu) {
       {activeOrder && (
         <div className="bg-[#FDF6E3] border-y border-[#E5E0D8] px-4 sm:px-6 py-3 flex items-center justify-between gap-3" data-testid="active-order-banner">
           <div className="text-xs sm:text-sm text-[#8B5A2B] min-w-0">
+            <span> <strong>{t('order id')}:</strong> {activeOrder.id}</span><br></br>
             <span className="font-semibold">{t('order in progress')}</span>
-            <span className="hidden sm:inline"> · {activeOrder.items.reduce((s, i) => s + i.quantity, 0)} {t('items')}</span>
+            <span className="hidden sm:inline"> · {(activeOrder.items || []).reduce((sum, item) => sum + item.quantity, 0)} {t('items')}</span>
             <span> · {formatJPY(activeOrder.total)}</span>
           </div>
           <Button onClick={() => setPayOpen(true)} size="sm" className="btn-aka rounded-sm h-9 px-4 text-xs flex-shrink-0" data-testid="open-payment-button">
@@ -403,6 +581,8 @@ if (loadingMenu) {
                       <img
                         src={item.image_url}
                         alt={item.name}
+                        loading="lazy"
+                        decoding="async"
                         className="w-24 h-24 md:w-28 md:h-28 object-cover rounded-sm"
                       />
                     ) : (
