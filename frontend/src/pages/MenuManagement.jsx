@@ -316,13 +316,21 @@ export default function MenuManagement() {
 
       {/* Edit Modal */}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="rounded-sm max-w-lg" data-testid="menu-form-dialog">
+        <DialogContent
+          className="rounded-sm max-w-lg max-h-[90vh] overflow-y-auto"
+          data-testid="menu-form-dialog"
+        >
           <DialogHeader>
             <DialogTitle className="font-serif-jp text-2xl">
               {editing ? "Edit Item" : "Add Item"}
             </DialogTitle>
           </DialogHeader>
           <form onSubmit={onSave} className="space-y-4">
+            <div className="flex items-center justify-between pt-2">
+              <Label className="label-eyebrow">Available</Label>
+              <Switch checked={form.available} onCheckedChange={(v) => setForm({ ...form, available: v })}
+                data-testid="menu-form-available" />
+            </div>
             <div>
               <Label className="label-eyebrow">Name</Label>
               <Input className="rounded-sm mt-2" value={form.name}
@@ -375,11 +383,6 @@ export default function MenuManagement() {
                   <img src={form.image_url} alt="Menu preview" className="w-full h-40 object-cover rounded-sm" />
                 </div>
               )}
-            </div>
-            <div className="flex items-center justify-between pt-2">
-              <Label className="label-eyebrow">Available</Label>
-              <Switch checked={form.available} onCheckedChange={(v) => setForm({ ...form, available: v })}
-                data-testid="menu-form-available" />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" className="rounded-sm" onClick={() => setOpen(false)}>Cancel</Button>
