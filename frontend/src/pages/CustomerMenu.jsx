@@ -259,9 +259,24 @@ export default function CustomerMenu() {
         setOrderVerificationToken(data.verificationToken);
         toast.success(`Order submitted · Order ID: ${data.id}`);
       } else {
-        const { data } = await api.post(`/orders`, { table_number: tableNumber, items });
-        setActiveOrder(data);
-        toast.success(`Order submitted · Order ID: ${data.id}`);
+        const { data } = await api.post("/orders", {
+          table_number: tableNumber,
+          items,
+        });
+
+        const savedVerification = {
+          token: data.verificationToken,
+          expiresAt: data.verificationExpiresAt,
+        };
+
+        localStorage.setItem(
+          getOrderVerificationStorageKey(tableNumber),
+          JSON.stringify(savedVerification)
+        );
+
+        setOrderVerificationToken(data.verificationToken);
+        setActiveOrder(data.order);
+        toast.success(`Order submitted · Order ID: ${data.order.id}`);
       }
       setCart({});
       setCartOpen(false);

@@ -475,6 +475,24 @@ api.post("/orders",asyncH(async (req, res) => {
     // Save the order first.
     await db.collection("orders").insertOne(order);
 
+    
+    // Generate the verification token from the created order
+    const verificationToken = jwt.sign(
+      {
+        type: "order-verification",
+        orderId: order.id,
+        tableNumber: table_number,
+      },
+      JWT_SECRET,
+      {
+        algorithm: JWT_ALGORITHM,
+        expiresIn: ORDER_VERIFICATION_TOKEN_TTL,
+      }
+    );
+
+    //Add the token verification expires
+    const verificationExpiresAt = jwt.decode(verificationToken).exp * 1000;
+
     // Return the order even if printing fails.
     delete order._id;
 
@@ -485,7 +503,11 @@ api.post("/orders",asyncH(async (req, res) => {
       );
     });
 
-    res.json(order);
+    res.json({
+      order,
+      verificationToken,
+      verificationExpiresAt,
+    });
   })
 );
 
